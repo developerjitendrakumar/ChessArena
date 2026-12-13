@@ -1,10 +1,10 @@
 import { useEffect, useState, useRef, useMemo } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, Link } from 'react-router-dom';
 import { useAppStore } from '../store';
 import { Chessboard } from 'react-chessboard';
 import { Square } from 'react-chessboard/dist/chessboard/types';
 import { Chess } from 'chess.js';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -12,18 +12,19 @@ import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
-import { Timer, Search, Loader2, Brain, Swords, PlayCircle, History, Volume2, VolumeX, RotateCcw, Sparkles, Layers, AlertOctagon, Copy, Check, Share2, Crown, Zap, Sliders, X, CheckCircle2, ChevronRight, ArrowRight, User, Users, Shield, Plus, Minus, ArrowLeftRight, Clock } from 'lucide-react';
+import { Timer, Search, Loader2, Brain, Swords, PlayCircle, History, Volume2, VolumeX, RotateCcw, Sparkles, Layers, AlertOctagon, Copy, Check, Share2, Crown, Zap, Sliders, X, CheckCircle2, ChevronRight, ArrowRight, User, Users, Shield, Plus, Minus, ArrowLeftRight, Clock, BookOpen, BarChart3, Puzzle, Music } from 'lucide-react';
 import { TextChat } from '@/components/TextChat';
 import { AutoPlayAdmin } from '@/components/AutoPlayAdmin';
 import { VoiceChat } from '@/components/VoiceChat';
-import { GameReplayModal } from '@/components/GameReplayModal';
 import { GameOverScreen } from '@/components/GameOverScreen';
+import { Chess3DView } from '@/components/Chess3DView';
+import { EvalBar } from '@/components/EvalBar';
 
-import { playSound } from '../utils/audio';
+import { playSound, SOUND_PACK_META, type SoundPack } from '../utils/audio';
+import { BOARD_THEMES, resolveBoardTheme } from '../utils/boardThemes';
+import { detectOpening } from '../utils/openings';
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
-import { doc, setDoc } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
 
 interface TimerConfig {
   type: 'bullet' | 'blitz' | 'rapid' | 'classical' | 'custom';
@@ -93,7 +94,7 @@ const CapturedPieces = ({ pieces, color, advantage }: { pieces: any[], color: 'w
         ))}
       </AnimatePresence>
       {advantage !== undefined && advantage > 0 && (
-        <span className="ml-1 text-[10px] font-black px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-500 dark:text-emerald-400 border border-emerald-500/30">
+        <span className="ml-1 font-mono tabular-nums text-[11px] font-semibold text-primary">
           +{advantage}
         </span>
       )}
@@ -113,13 +114,13 @@ export function Play() {
     saveLocalGame, resumeLocalGame, hasSavedGame, checkSavedGame, tick,
     customTimeConfig, setCustomTimeConfig, createPrivateRoom, joinPrivateRoom, cancelPrivateRoom
   } = useAppStore();
-  const { boardStyle, pieceStyle, animatedBoard, board3D, highContrast, colorblindMode, setCustomization } = useAppStore();
+  const { boardStyle, pieceStyle, animatedBoard, board3D, highContrast, colorblindMode, soundPack, soundMuted, setCustomization } = useAppStore();
 
   if (!user) return <Navigate to="/login" />;
 
   const [selectedTC, setSelectedTC] = useState<string>('bullet');
   const [isFlipped, setIsFlipped] = useState(false);
-  const [soundMuted, setSoundMuted] = useState(false);
+  const [showEvalBar, setShowEvalBar] = useState(true);
 
   // Custom Timer Settings
   const [customMins, setCustomMins] = useState<number>(customTimeConfig?.minutes || 5);
@@ -155,24 +156,28 @@ export function Play() {
     return () => clearInterval(interval);
   }, [gameState, tick]);
 
-  const getBoardStyles = () => {
-    if (highContrast) return { dark: '#000000', light: '#ffffff' };
-    if (colorblindMode) return { dark: '#005ab5', light: '#dc3220' };
-    switch (boardStyle) {
-      case 'emerald': return { dark: '#2e6f40', light: '#ebecd0' };
-      case 'wood': return { dark: '#b58863', light: '#f0d9b5' };
-      case 'neon': return { dark: '#090d16', light: '#38bdf8' };
-      case 'glass': return { dark: '#1e293b', light: '#64748b' };
-      case 'slate': default: return { dark: '#334155', light: '#94a3b8' };
-    }
-  };
-  const { dark: darkSquare, light: lightSquare } = getBoardStyles();
+  const activeBoardTheme = resolveBoardTheme(boardStyle);
+  const darkSquare = highContrast ? '#111111' : colorblindMode ? '#005ab5' : activeBoardTheme.darkSquare;
+  const lightSquare = highContrast ? '#ffffff' : colorblindMode ? '#e6c9a8' : activeBoardTheme.lightSquare;
+
   const effectiveOrientation = (playerColor === 'b' && timeControl !== 'local-pass') 
     ? (isFlipped ? 'white' : 'black') 
     : (isFlipped ? 'black' : 'white');
 
-  const boardTransform = board3D ? 'perspective(1000px) rotateX(20deg) scale(0.95)' : 'none';
-  const boardBoxShadow = board3D ? '0 20px 40px rgba(0,0,0,0.4), 0 10px 15px rgba(0,0,0,0.2)' : 'none';
+  const openingInfo = useMemo(() => {
+    if (!chess) return null;
+    return detectOpening(chess.history());
+  }, [chess?.fen()]);
+
+  const activeSoundMeta = SOUND_PACK_META.find((p) => p.id === soundPack) || SOUND_PACK_META[0];
+  const handleCycleSoundPack = () => {
+    const idx = SOUND_PACK_META.findIndex((p) => p.id === soundPack);
+    const nextMeta = SOUND_PACK_META[(idx + 1) % SOUND_PACK_META.length];
+    const next: SoundPack = nextMeta.id;
+    setCustomization({ soundPack: next, soundMuted: false });
+    setTimeout(() => playSound('move', next), 20);
+    toast.success(`Sound pack: ${nextMeta.label}`);
+  };
 
   const [analysis, setAnalysis] = useState('');
   const [showReportModal, setShowReportModal] = useState(false);
@@ -285,10 +290,10 @@ export function Play() {
   };
 
   const getClockStyle = (isActive: boolean, time: number) => {
-    let base = "font-mono font-bold text-2xl px-4 py-2 rounded-lg transition-all duration-300 ";
-    if (time < 10000) base += "text-destructive bg-destructive/10 animate-pulse ring-2 ring-destructive/50";
-    else if (isActive) base += "text-primary bg-primary/10 shadow-[0_0_20px_rgba(16,185,129,0.3)] ring-2 ring-primary/30 scale-105";
-    else base += "text-muted-foreground bg-muted border border-border";
+    let base = "font-mono tabular-nums font-bold text-xl sm:text-2xl px-3.5 py-1.5 rounded-lg transition-colors duration-200 border ";
+    if (time < 10000) base += "text-destructive bg-destructive/10 border-destructive/60";
+    else if (isActive) base += "text-primary bg-primary/10 border-primary/50";
+    else base += "text-muted-foreground bg-background border-border";
     return base;
   };
 
@@ -472,27 +477,7 @@ export function Play() {
     } catch (e) {}
   }, []);
 
-  const prevFenRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!chess) return;
-    const currentFen = chess.fen();
-    if (prevFenRef.current && prevFenRef.current !== currentFen) {
-      if (!soundMuted) {
-        if (chess.inCheck() || chess.isCheck()) {
-          playSound('check');
-        } else {
-          const hist = chess.history({ verbose: true });
-          const last = hist[hist.length - 1];
-          if (last && (last.captured || (last.flags && (last.flags.includes('c') || last.flags.includes('e'))))) {
-            playSound('capture');
-          } else {
-            playSound('move');
-          }
-        }
-      }
-    }
-    prevFenRef.current = currentFen;
-  }, [chess?.fen(), soundMuted]);
+  // Audio events are handled centrally by the store (respecting soundPack & soundMuted).
 
   useEffect(() => {
     const onRoomCreated = (e: any) => {
@@ -575,7 +560,7 @@ export function Play() {
         };
       } else {
         newOptions[m.to] = {
-          background: 'radial-gradient(circle, rgba(16, 185, 129, 0.75) 24%, transparent 26%)',
+          background: 'radial-gradient(circle, rgba(201, 154, 73, 0.78) 24%, transparent 27%)',
           borderRadius: '50%',
           cursor: 'pointer'
         };
@@ -666,34 +651,41 @@ export function Play() {
             className="w-full space-y-12"
           >
             <div className="text-center space-y-2">
-              <h1 className="text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white">Play Chess</h1>
-              <p className="text-slate-500 dark:text-slate-400 text-lg">Find a match online or play locally against a friend or AI</p>
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">
+                Grandmaster Salon Arena
+              </p>
+              <h1 className="font-display text-4xl font-semibold tracking-tight text-foreground">
+                Play Chess
+              </h1>
+              <p className="text-muted-foreground text-base">
+                Pair online, invite a friend with a room code, or challenge five calibrated engines.
+              </p>
             </div>
 
-          <Card className="w-full max-w-4xl mx-auto border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden rounded-2xl bg-white dark:bg-slate-900">
-            <CardHeader className="border-b border-slate-100 dark:border-slate-800 pb-4">
-              <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
-                <Timer className="w-5 h-5" />
-                <CardTitle className="text-base font-semibold">Match Time Control</CardTitle>
+          <Card className="w-full max-w-4xl mx-auto border-border overflow-hidden rounded-xl bg-card">
+            <CardHeader className="border-b border-border pb-4">
+              <div className="flex items-center gap-2 text-primary">
+                <Timer className="w-4 h-4" />
+                <CardTitle className="font-display text-base font-semibold text-foreground">Match Time Control</CardTitle>
               </div>
             </CardHeader>
             <CardContent className="p-6 space-y-6">
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
                 {timeControls.map((tc) => (
                   <button
                     key={tc.id}
                     onClick={() => setSelectedTC(tc.id)}
-                    className={`flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-all duration-200 group ${
+                    className={`flex flex-col items-center justify-center p-4 rounded-xl border transition-colors group ${
                       selectedTC === tc.id 
-                        ? 'border-emerald-500 bg-emerald-500 text-white shadow-lg scale-105' 
-                        : 'border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-emerald-200 dark:hover:border-emerald-800'
+                        ? 'border-primary bg-primary text-primary-foreground' 
+                        : 'border-border bg-background text-foreground hover:border-primary/50'
                     }`}
                   >
-                    <span className={`text-2xl mb-2 transition-transform duration-200 ${selectedTC === tc.id ? 'scale-110' : 'group-hover:scale-110'}`}>
+                    <span className="text-xl mb-1.5">
                       {tc.icon}
                     </span>
-                    <span className="font-bold text-sm">{tc.name}</span>
-                    <span className={`text-[10px] opacity-80 ${selectedTC === tc.id ? 'text-emerald-50' : 'text-slate-400'}`}>
+                    <span className="font-semibold text-sm">{tc.name}</span>
+                    <span className={`font-mono tabular-nums text-[11px] mt-0.5 ${selectedTC === tc.id ? 'text-primary-foreground/85' : 'text-muted-foreground'}`}>
                       {tc.id === 'custom' ? `${customMins}m + ${customInc}s` : tc.time}
                     </span>
                   </button>
@@ -844,10 +836,10 @@ export function Play() {
                 </div>
               )}
 
-              <div className="bg-slate-50 dark:bg-slate-800/50 rounded-lg p-3 text-center">
-                <p className="text-sm text-slate-500 dark:text-slate-400">
-                  Active Selection: <span className="font-bold text-slate-900 dark:text-white">{timeControls.find(t => t.id === selectedTC)?.name}</span> 
-                  <span className="text-xs ml-1 font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
+              <div className="bg-background rounded-lg border border-border p-3 text-center">
+                <p className="text-sm text-muted-foreground">
+                  Active Selection: <span className="font-semibold text-foreground">{timeControls.find(t => t.id === selectedTC)?.name}</span> 
+                  <span className="text-xs ml-1.5 font-mono tabular-nums text-primary font-semibold">
                     ({selectedTC === 'custom' ? `${customMins} min + ${customInc}s` : timeControls.find(t => t.id === selectedTC)?.time})
                   </span>
                 </p>
@@ -855,26 +847,26 @@ export function Play() {
             </CardContent>
           </Card>
 
-          <div className="grid md:grid-cols-2 gap-8 w-full max-w-4xl mx-auto">
+          <div className="grid md:grid-cols-2 gap-6 w-full max-w-4xl mx-auto">
              <Card 
-               className="border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden rounded-2xl group cursor-pointer hover:shadow-xl transition-shadow" 
+               className="border-border bg-card overflow-hidden rounded-xl group cursor-pointer hover:border-primary/50 transition-colors" 
                onClick={() => searchGame(selectedTC, { customMinutes: customMins, customIncrement: customInc })}
              >
-               <CardContent className="p-8 flex flex-col items-center text-center space-y-4">
-                 <div className="w-16 h-16 bg-orange-100 dark:bg-orange-900/30 rounded-full flex items-center justify-center text-orange-500 group-hover:scale-110 transition-transform">
-                   <Swords className="w-8 h-8" />
+               <CardContent className="p-7 flex flex-col items-center text-center space-y-4">
+                 <div className="w-14 h-14 bg-primary/10 border border-primary/25 rounded-full flex items-center justify-center text-primary">
+                   <Swords className="w-7 h-7" />
                  </div>
-                 <h3 className="text-xl font-bold">Quick Player Online</h3>
-                 <p className="text-sm text-slate-500">
-                   Pair with someone of your skill level for a rated match with {selectedTC === 'custom' ? `${customMins}m+${customInc}s` : selectedTC} clock.
+                 <h3 className="font-display text-xl font-semibold text-foreground">Quick Match Online</h3>
+                 <p className="text-sm text-muted-foreground">
+                   Pair with an opponent for a rated match using the {selectedTC === 'custom' ? `${customMins}m+${customInc}s` : selectedTC} clock.
                  </p>
-                 <Button className="w-full bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200">
+                 <Button className="w-full font-semibold">
                    Find Match
                  </Button>
                </CardContent>
              </Card>
 
-             <Card className="border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden rounded-2xl group hover:shadow-xl transition-shadow flex flex-col justify-between">
+             <Card className="border-border bg-card overflow-hidden rounded-xl group hover:border-primary/50 transition-colors flex flex-col justify-between">
                <CardContent className="p-8 flex flex-col items-center text-center space-y-4 flex-1 justify-between">
                  <div className="flex flex-col items-center space-y-3">
                    <div className="w-16 h-16 bg-yellow-100 dark:bg-yellow-950/40 border border-yellow-400/50 rounded-full flex items-center justify-center text-yellow-600 dark:text-yellow-400 group-hover:scale-110 transition-transform shadow-xs">
@@ -1043,28 +1035,36 @@ export function Play() {
           <div className="w-full max-w-4xl mx-auto">
             <Tabs defaultValue="training" className="w-full">
               <div className="flex justify-between items-center mb-4">
-                <h3 className="text-lg font-bold text-slate-900 dark:text-white">Other Modes</h3>
-                <TabsList className="bg-slate-100 dark:bg-slate-800 p-1">
+                <h3 className="font-display text-lg font-semibold text-foreground">Study &amp; Local Modes</h3>
+                <TabsList className="bg-muted p-1">
                   <TabsTrigger value="training">Training</TabsTrigger>
                   <TabsTrigger value="local">Local</TabsTrigger>
                 </TabsList>
               </div>
-              <TabsContent value="training" className="grid grid-cols-2 gap-4">
-                <Button variant="outline" className="h-32 flex flex-col gap-2 rounded-xl border-slate-200 dark:border-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 hover:border-emerald-200 transition-all" onClick={() => searchGame('tactics')}>
-                  <Search className="w-6 h-6 text-emerald-500" />
-                  <span className="font-bold">Tactics Trainer</span>
-                  <span className="text-xs text-muted-foreground">Solve AI puzzles</span>
+              <TabsContent value="training" className="grid sm:grid-cols-3 gap-4">
+                <Link
+                  to="/puzzles"
+                  className="h-32 flex flex-col items-center justify-center gap-1.5 rounded-xl border border-primary/40 bg-primary/5 hover:border-primary transition-colors text-center px-4"
+                >
+                  <Puzzle className="w-5 h-5 text-primary" />
+                  <span className="font-semibold text-sm text-foreground">Daily Tactical Puzzles</span>
+                  <span className="text-xs text-muted-foreground">Streaks, rating &amp; hints</span>
+                </Link>
+                <Button variant="outline" className="h-32 flex flex-col gap-1.5 rounded-xl border-border hover:border-primary/50 transition-colors" onClick={() => searchGame('tactics')}>
+                  <Search className="w-5 h-5 text-primary" />
+                  <span className="font-semibold">Tactics Trainer</span>
+                  <span className="text-xs text-muted-foreground">Guided tactical drills</span>
                 </Button>
-                <Button variant="outline" className="h-32 flex flex-col gap-2 rounded-xl border-slate-200 dark:border-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 hover:border-emerald-200 transition-all" onClick={() => searchGame('openings')}>
-                  <Brain className="w-6 h-6 text-emerald-500" />
-                  <span className="font-bold">Opening Explorer</span>
-                  <span className="text-xs text-muted-foreground">Learn opening theory</span>
+                <Button variant="outline" className="h-32 flex flex-col gap-1.5 rounded-xl border-border hover:border-primary/50 transition-colors" onClick={() => searchGame('openings')}>
+                  <Brain className="w-5 h-5 text-primary" />
+                  <span className="font-semibold">Opening Explorer</span>
+                  <span className="text-xs text-muted-foreground">Practice opening theory</span>
                 </Button>
               </TabsContent>
               <TabsContent value="local" className="flex justify-center">
-                <Button variant="outline" className="h-32 w-64 flex flex-col gap-2 rounded-xl border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-all" onClick={() => searchGame('local-pass')}>
-                  <Swords className="w-6 h-6 text-slate-500" />
-                  <span className="font-bold">Pass & Play</span>
+                <Button variant="outline" className="h-32 w-64 flex flex-col gap-1.5 rounded-xl border-border hover:border-primary/50 transition-colors" onClick={() => searchGame('local-pass')}>
+                  <Swords className="w-5 h-5 text-primary" />
+                  <span className="font-semibold">Pass &amp; Play</span>
                   <span className="text-xs text-muted-foreground">Local 2-player mode</span>
                 </Button>
               </TabsContent>
@@ -1073,7 +1073,7 @@ export function Play() {
 
           {hasSavedGame && (
             <div className="flex justify-center">
-              <Button onClick={resumeLocalGame} variant="link" className="text-emerald-600 dark:text-emerald-400 flex items-center gap-2">
+              <Button onClick={resumeLocalGame} variant="link" className="text-primary flex items-center gap-2">
                 <History className="w-4 h-4" />
                 Resume your last saved game
               </Button>
@@ -1115,35 +1115,35 @@ export function Play() {
             className="flex flex-col lg:flex-row gap-8 w-full items-start justify-center"
           >
             {/* Game Column */}
-            <div className="flex-1 flex flex-col items-center gap-6 w-full max-w-[620px]">
+            <div className="flex-1 flex flex-col items-center gap-4 w-full max-w-[660px]">
               {/* Top Player Info */}
-              <div className={`w-full bg-card rounded-xl p-4 border transition-all duration-300 flex items-center justify-between ${timeControl === 'local-pass' ? 'rotate-180' : ''} ${
+              <div className={`w-full bg-card rounded-xl px-4 py-3 border transition-colors flex items-center justify-between ${timeControl === 'local-pass' ? 'rotate-180' : ''} ${
                 isTopActive 
-                  ? 'border-primary shadow-[0_0_15px_rgba(16,185,129,0.15)] bg-primary/5' 
+                  ? 'border-primary/70 bg-primary/5' 
                   : 'border-border'
               }`}>
                 <div className="flex items-center gap-3">
-                  <Avatar className={`w-10 h-10 border-2 transition-colors ${isTopActive ? 'border-primary' : 'border-zinc-300'}`}>
+                  <Avatar className={`w-10 h-10 border transition-colors ${isTopActive ? 'border-primary' : 'border-border'}`}>
                     <AvatarImage src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${opponent?.username}`} />
                     <AvatarFallback>OP</AvatarFallback>
                   </Avatar>
                   <div>
-                    <div className="font-bold text-sm text-foreground flex items-center gap-2">
+                    <div className="font-semibold text-sm text-foreground flex items-center gap-2">
                       {opponent?.username}
                       {opponent?.title && (
-                        <Badge variant="default" className="bg-yellow-500 text-black font-black px-1.5 py-0 rounded text-[9px] uppercase tracking-tighter">
+                        <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-primary">
                           {opponent.title}
-                        </Badge>
+                        </span>
                       )}
                       {opponentDisconnectedAt && gameState === 'playing' && (
-                        <Badge variant="destructive" className="animate-pulse flex gap-1 px-1.5 py-0">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-destructive">
                           <AlertOctagon className="w-3 h-3" />
-                          <span className="text-[10px]">Reconnecting {disconnectTimer}s</span>
-                        </Badge>
+                          Reconnecting {disconnectTimer}s
+                        </span>
                       )}
                     </div>
-                    <div className="text-xs text-muted-foreground flex gap-2 items-center">
-                      <span>Rating: {opponent?.rating || '1500'}</span>
+                    <div className="text-xs text-muted-foreground flex gap-2 items-center font-mono tabular-nums">
+                      <span>{opponent?.rating || '1500'}</span>
                       <CapturedPieces pieces={topCaptured} color={topColor === 'w' ? 'b' : 'w'} advantage={topAdvantage} />
                     </div>
                   </div>
@@ -1154,205 +1154,241 @@ export function Play() {
               </div>
 
               {tutorMessage && (
-                <div className="w-full bg-primary/10 border border-primary/20 rounded-xl p-4 flex gap-3 items-start animate-in fade-in slide-in-from-top-4 duration-500 shadow-sm">
-                  <div className="text-2xl mt-0.5">🧠</div>
+                <div className="w-full bg-primary/10 border border-primary/25 rounded-xl p-4 flex gap-3 items-start">
+                  <Brain className="w-5 h-5 text-primary shrink-0 mt-0.5" />
                   <div className="text-sm text-foreground/90 leading-relaxed font-medium">
                     {tutorMessage}
                   </div>
                 </div>
               )}
 
-              {/* Board Quick Toolbar */}
+              {/* Live Opening Name Detector & Turn Status Ribbon */}
               <div className="w-full flex flex-wrap items-center justify-between gap-2 px-1">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-3 min-w-0">
                   {isKingInCheck ? (
-                    <motion.div
-                      animate={{ scale: [1, 1.05, 1] }}
-                      transition={{ repeat: Infinity, duration: 1.2 }}
-                      className="flex items-center gap-1.5 px-3 py-1 bg-red-600 text-white font-black text-xs uppercase tracking-wider rounded-full shadow-[0_0_15px_rgba(239,68,68,0.6)] border border-red-400"
-                    >
-                      <AlertOctagon className="w-3.5 h-3.5 animate-bounce" />
-                      King in Check!
-                    </motion.div>
-                  ) : isBottomActive ? (
-                    <div className="flex items-center gap-1.5 px-3 py-1 bg-emerald-500/20 text-emerald-500 dark:text-emerald-400 font-bold text-xs rounded-full border border-emerald-500/30">
-                      <Sparkles className="w-3.5 h-3.5 animate-spin" />
-                      Your Turn
-                    </div>
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-destructive">
+                      <AlertOctagon className="w-3.5 h-3.5" />
+                      Check
+                    </span>
                   ) : (
-                    <div className="flex items-center gap-1.5 px-3 py-1 bg-muted/80 text-muted-foreground font-medium text-xs rounded-full border border-border">
-                      Opponent's Move
-                    </div>
+                    <span className={`text-xs font-semibold uppercase tracking-wider ${isBottomActive ? 'text-primary' : 'text-muted-foreground'}`}>
+                      {isBottomActive ? 'Your Turn' : "Opponent's Turn"}
+                    </span>
+                  )}
+                  {openingInfo && (
+                    <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground truncate border-l border-border pl-3">
+                      <BookOpen className="w-3.5 h-3.5 text-primary shrink-0" />
+                      <span className="font-mono font-semibold text-foreground">{openingInfo.eco}</span>
+                      <span className="truncate text-foreground/90 font-medium">
+                        {openingInfo.name}
+                        {openingInfo.variation ? ` — ${openingInfo.variation}` : ''}
+                      </span>
+                    </span>
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5">
-                  {/* Theme Selector Pills */}
-                  <div className="hidden sm:flex items-center gap-0.5 bg-muted/60 p-0.5 rounded-lg border border-border">
-                    {(['emerald', 'wood', 'slate', 'neon', 'glass'] as const).map((t) => (
+                <div className="flex items-center flex-wrap gap-1.5">
+                  {/* Board Theme Quick Selector */}
+                  <div className="hidden sm:flex items-center gap-0.5 bg-card p-0.5 rounded-lg border border-border">
+                    {Object.values(BOARD_THEMES).map((t) => (
                       <button
-                        key={t}
-                        onClick={() => setCustomization({ boardStyle: t })}
-                        className={`px-2 py-0.5 rounded text-[11px] font-semibold capitalize transition-all ${
-                          boardStyle === t
-                            ? 'bg-primary text-primary-foreground shadow-xs'
-                            : 'text-muted-foreground hover:text-foreground hover:bg-muted'
+                        key={t.id}
+                        onClick={() => setCustomization({ boardStyle: t.id })}
+                        className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
+                          activeBoardTheme.id === t.id
+                            ? 'bg-primary text-primary-foreground'
+                            : 'text-muted-foreground hover:text-foreground'
                         }`}
-                        title={`${t} theme`}
+                        title={t.subtitle}
                       >
-                        {t}
+                        {t.name.split(' ')[0]}
                       </button>
                     ))}
                   </div>
+
+                  {/* Sound Pack Switcher */}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-xs gap-1 border-border bg-card hover:bg-accent whitespace-nowrap"
+                    onClick={handleCycleSoundPack}
+                    title={`Audio pack: ${activeSoundMeta.label} (click to switch)`}
+                  >
+                    <Music className="w-3.5 h-3.5 text-primary" />
+                    <span className="hidden md:inline">{activeSoundMeta.label.split(' ')[0]}</span>
+                  </Button>
+
+                  {/* Eval Bar Toggle */}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className={`h-7 px-2 text-xs gap-1 border-border bg-card hover:bg-accent ${showEvalBar ? 'text-primary border-primary/50' : 'text-muted-foreground'}`}
+                    onClick={() => setShowEvalBar((v) => !v)}
+                    title="Toggle live evaluation bar"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Eval</span>
+                  </Button>
 
                   {/* Flip Board Button */}
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 px-2.5 text-xs gap-1 border-border bg-card/60 hover:bg-accent"
+                    className="h-7 px-2 text-xs gap-1 border-border bg-card hover:bg-accent"
                     onClick={() => setIsFlipped(!isFlipped)}
                     title="Flip Board Orientation"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Flip</span>
                   </Button>
 
-                  {/* Sound Toggle */}
+                  {/* Sound Mute Toggle */}
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 px-2 text-xs border-border bg-card/60 hover:bg-accent"
-                    onClick={() => setSoundMuted(!soundMuted)}
+                    className="h-7 px-2 text-xs border-border bg-card hover:bg-accent"
+                    onClick={() => setCustomization({ soundMuted: !soundMuted })}
                     title={soundMuted ? "Unmute audio effects" : "Mute audio effects"}
                   >
                     {soundMuted ? <VolumeX className="w-3.5 h-3.5 text-destructive" /> : <Volume2 className="w-3.5 h-3.5 text-primary" />}
                   </Button>
 
-                  {/* 3D View Toggle */}
+                  {/* 2D / 3D View Toggle */}
                   <Button
                     variant="outline"
                     size="sm"
-                    className={`h-7 px-2 text-xs gap-1 border-border bg-card/60 hover:bg-accent ${board3D ? 'text-primary border-primary/50 font-bold' : ''}`}
+                    className={`h-7 px-2.5 text-xs gap-1 border-border bg-card hover:bg-accent ${board3D ? 'text-primary border-primary/60 font-semibold' : ''}`}
                     onClick={() => setCustomization({ board3D: !board3D })}
-                    title="Toggle 3D perspective"
+                    title="Toggle 3D Sculpted Salon Board"
                   >
                     <Layers className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">3D</span>
+                    <span>{board3D ? '3D' : '2D'}</span>
                   </Button>
                 </div>
               </div>
 
-              {/* Board Container */}
-              <div 
-                className={`relative bg-slate-900/90 dark:bg-slate-950 p-3 sm:p-5 rounded-2xl shadow-[0_32px_64px_-12px_rgba(0,0,0,0.6)] flex items-center justify-center border-2 transition-all duration-500 w-full overflow-hidden ${
-                  isKingInCheck 
-                    ? 'border-red-500/70 shadow-[0_0_35px_rgba(239,68,68,0.4)] ring-2 ring-red-500/30' 
-                    : 'border-slate-800/80 ring-1 ring-white/10'
-                }`} 
-                style={{ transform: boardTransform, boxShadow: boardBoxShadow }}
-              >
-                {/* Visual Check Glow Perimeter Overlay */}
-                {isKingInCheck && (
-                  <div className="absolute inset-0 pointer-events-none rounded-2xl border-2 border-red-500/50 shadow-[inset_0_0_40px_rgba(239,68,68,0.25)] z-20 animate-pulse" />
-                )}
-                
-                {gameState === 'finished' && (
-                  <GameOverScreen
-                    result={(() => {
-                      if (chess?.isDraw()) return 'draw';
-                      const winnerColor = chess?.turn() === 'w' ? 'b' : 'w';
-                      return winnerColor === playerColor ? 'win' : 'lose';
-                    })()}
-                    reason={(() => {
-                      if (gameOverReason) return gameOverReason;
-                      if (chess?.isCheckmate()) return "Checkmate";
-                      if (chess?.isStalemate()) return "Stalemate";
-                      if (chess?.isThreefoldRepetition()) return "Threefold Repetition";
-                      if (chess?.isInsufficientMaterial()) return "Insufficient Material";
-                      if (chess?.isDraw()) return "Draw";
-                      return "Game Over";
-                    })()}
-                    ratingChange={ratingChange?.change}
-                    onClose={resetGame}
-                    onPlayAgain={() => searchGame(timeControl || 'blitz')}
-                    onAnalyze={handleAnalyze}
-                    onReplay={() => setShowReplayModal(true)}
-                    analyzing={analyzing}
-                    analysis={analysis}
-                    playerName={user?.username || 'You'}
-                    opponentName={opponent?.username || 'Opponent'}
-                    gameId={gameId}
-                  />
+              {/* Board + Live Evaluation Bar Container */}
+              <div className="w-full flex items-stretch justify-center gap-2.5 sm:gap-3">
+                {showEvalBar && chess && (
+                  <EvalBar fen={chess.fen()} orientation={effectiveOrientation} />
                 )}
 
-                {chess ? (
-                  <div className="w-full max-w-[580px] aspect-square rounded-xl overflow-hidden shadow-2xl bg-slate-950 z-10 border border-black/40">
-                    <Chessboard 
-                      position={chess.fen()}
-                      boardOrientation={effectiveOrientation}
-                      onPieceDrop={handleDrop}
-                      onSquareClick={onSquareClick}
-                      customSquareStyles={combinedSquareStyles}
-                      onPromotionCheck={onPromotionCheck}
-                      onPromotionPieceSelect={onPromotionPieceSelect}
-                      promotionToSquare={moveTo || undefined}
-                      showPromotionDialog={showPromotionDialog}
-                      promotionDialogVariant="modal"
-                      customDarkSquareStyle={{ 
-                        backgroundColor: darkSquare,
-                        backgroundImage: 'radial-gradient(circle at center, rgba(0,0,0,0.06) 0%, transparent 100%)'
-                      }}
-                      customLightSquareStyle={{ 
-                        backgroundColor: lightSquare,
-                        backgroundImage: 'radial-gradient(circle at center, rgba(255,255,255,0.06) 0%, transparent 100%)'
-                      }}
-                      customDropSquareStyle={{
-                        boxShadow: 'inset 0 0 0 3px rgba(16, 185, 129, 0.9), inset 0 0 16px rgba(16, 185, 129, 0.4)'
-                      }}
-                      customBoardStyle={{
-                        borderRadius: '10px',
-                        boxShadow: 'inset 0 0 10px rgba(0,0,0,0.3)'
-                      }}
-                      customNotationStyle={{
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        fontFamily: 'monospace'
-                      }}
-                      showBoardNotation={true}
-                      animationDuration={300}
-                      customPieces={getCustomPieces(pieceStyle)}
+                <div
+                  className={`relative flex-1 bg-card p-2.5 sm:p-4 rounded-xl flex items-center justify-center border transition-colors overflow-hidden ${
+                    isKingInCheck
+                      ? 'border-destructive ring-1 ring-destructive/40'
+                      : 'border-border'
+                  }`}
+                >
+                  {gameState === 'finished' && (
+                    <GameOverScreen
+                      result={(() => {
+                        if (chess?.isDraw()) return 'draw';
+                        const winnerColor = chess?.turn() === 'w' ? 'b' : 'w';
+                        return winnerColor === playerColor ? 'win' : 'lose';
+                      })()}
+                      reason={(() => {
+                        if (gameOverReason) return gameOverReason;
+                        if (chess?.isCheckmate()) return "Checkmate";
+                        if (chess?.isStalemate()) return "Stalemate";
+                        if (chess?.isThreefoldRepetition()) return "Threefold Repetition";
+                        if (chess?.isInsufficientMaterial()) return "Insufficient Material";
+                        if (chess?.isDraw()) return "Draw";
+                        return "Game Over";
+                      })()}
+                      ratingChange={ratingChange?.change}
+                      onClose={resetGame}
+                      onPlayAgain={() => searchGame(timeControl || 'blitz')}
+                      onAnalyze={handleAnalyze}
+                      onReplay={() => setShowReplayModal(true)}
+                      analyzing={analyzing}
+                      analysis={analysis}
+                      playerName={user?.username || 'You'}
+                      opponentName={opponent?.username || 'Opponent'}
+                      gameId={gameId}
                     />
-                  </div>
-                ) : (
-                  <div className="w-full max-w-[580px] aspect-square border-4 border-border rounded flex flex-col items-center justify-center bg-muted/20 animate-pulse">
-                     <Loader2 className="w-12 h-12 animate-spin text-primary mb-4" />
-                     <p className="text-muted-foreground font-medium">Initializing Chess Engine...</p>
-                  </div>
-                )}
+                  )}
+
+                  {chess ? (
+                    board3D ? (
+                      <div className="w-full max-w-[580px] aspect-square rounded-lg overflow-hidden bg-background z-10 border border-border">
+                        <Chess3DView
+                          chess={chess}
+                          onMakeMove={(m) => makeMove(m)}
+                          isFlipped={effectiveOrientation === 'black'}
+                          boardStyle={boardStyle}
+                          lastMove={lastMove ? { from: lastMove.from, to: lastMove.to } : null}
+                        />
+                      </div>
+                    ) : (
+                      <div className="w-full max-w-[580px] aspect-square rounded-lg overflow-hidden bg-background z-10 border border-border">
+                        <Chessboard
+                          position={chess.fen()}
+                          boardOrientation={effectiveOrientation}
+                          onPieceDrop={handleDrop}
+                          onSquareClick={onSquareClick}
+                          customSquareStyles={combinedSquareStyles}
+                          onPromotionCheck={onPromotionCheck}
+                          onPromotionPieceSelect={onPromotionPieceSelect}
+                          promotionToSquare={moveTo || undefined}
+                          showPromotionDialog={showPromotionDialog}
+                          promotionDialogVariant="modal"
+                          customDarkSquareStyle={{
+                            backgroundColor: darkSquare,
+                            backgroundImage: 'radial-gradient(circle at center, rgba(0,0,0,0.06) 0%, transparent 100%)'
+                          }}
+                          customLightSquareStyle={{
+                            backgroundColor: lightSquare,
+                            backgroundImage: 'radial-gradient(circle at center, rgba(255,255,255,0.06) 0%, transparent 100%)'
+                          }}
+                          customDropSquareStyle={{
+                            boxShadow: 'inset 0 0 0 3px rgba(201, 154, 73, 0.9), inset 0 0 14px rgba(201, 154, 73, 0.35)'
+                          }}
+                          customBoardStyle={{
+                            borderRadius: '8px',
+                            boxShadow: 'inset 0 0 10px rgba(0,0,0,0.22)'
+                          }}
+                          customNotationStyle={{
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            fontFamily: 'JetBrains Mono, monospace'
+                          }}
+                          showBoardNotation={true}
+                          animationDuration={260}
+                          customPieces={getCustomPieces(pieceStyle)}
+                        />
+                      </div>
+                    )
+                  ) : (
+                    <div className="w-full max-w-[580px] aspect-square border border-border rounded-lg flex flex-col items-center justify-center bg-muted/20">
+                      <Loader2 className="w-10 h-10 animate-spin text-primary mb-3" />
+                      <p className="text-muted-foreground text-sm font-medium">Initializing Chess Engine...</p>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Player Info */}
-              <div className={`w-full bg-card rounded-xl p-4 border transition-all duration-300 flex items-center justify-between ${
+              <div className={`w-full bg-card rounded-xl px-4 py-3 border transition-colors flex items-center justify-between ${
                 isBottomActive 
-                  ? 'border-primary shadow-[0_0_15px_rgba(16,185,129,0.15)] bg-primary/5' 
+                  ? 'border-primary/70 bg-primary/5' 
                   : 'border-border'
               }`}>
                 <div className="flex items-center gap-3">
-                  <Avatar className={`w-10 h-10 border-2 transition-colors ${isBottomActive ? 'border-primary' : 'border-zinc-300'}`}>
+                  <Avatar className={`w-10 h-10 border transition-colors ${isBottomActive ? 'border-primary' : 'border-border'}`}>
                     <AvatarImage src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${user?.username}`} />
                     <AvatarFallback>ME</AvatarFallback>
                   </Avatar>
                   <div>
-                    <div className="font-bold text-sm text-foreground flex items-center gap-2">
+                    <div className="font-semibold text-sm text-foreground flex items-center gap-2">
                       {user?.username}
                       {user?.title && (
-                        <Badge variant="default" className="bg-yellow-500 text-black font-black px-1.5 py-0 rounded text-[9px] uppercase tracking-tighter">
+                        <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-primary">
                           {user.title}
-                        </Badge>
+                        </span>
                       )}
                     </div>
-                    <div className="text-xs text-muted-foreground flex gap-2 items-center">
-                      <span>Rating: {user?.rating || '1200'}</span>
+                    <div className="text-xs text-muted-foreground flex gap-2 items-center font-mono tabular-nums">
+                      <span>{user?.rating || '1200'}</span>
                       <CapturedPieces pieces={bottomCaptured} color={bottomColor === 'w' ? 'b' : 'w'} advantage={bottomAdvantage} />
                     </div>
                   </div>

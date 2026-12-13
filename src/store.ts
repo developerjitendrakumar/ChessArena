@@ -3,6 +3,7 @@ import { io, Socket } from 'socket.io-client';
 import { Chess } from 'chess.js';
 import { toast } from 'sonner';
 import { saveLocalMatchHistory } from './utils/sampleGames';
+import { playSound } from './utils/audio';
 
 interface User {
   uid?: string;
@@ -48,8 +49,10 @@ interface AppState {
   boardStyle: string;
   animatedBoard: boolean;
   board3D: boolean;
+  cameraPreset3D: 'classic' | 'broadcast' | 'top' | 'dramatic';
   backgroundTheme: string;
-  soundPack: string;
+  soundPack: 'wood' | 'marble' | 'classic' | 'studio';
+  soundMuted: boolean;
   avatarStyle: string;
   profileFrame: string;
   nameColor: string;
@@ -190,7 +193,12 @@ function triggerAIMove(
 
     if (data.san) {
       try {
-        aiChess.move(data.san);
+        const aiMoveRes = aiChess.move(data.san);
+        if (aiMoveRes) {
+          if (aiMoveRes.captured) playSound('capture');
+          else if (aiChess.inCheck()) playSound('check');
+          else playSound('move');
+        }
         set({ chess: aiChess });
         if (aiChess.isGameOver()) {
           recordLocalGameOver(aiChess, activeState.timeControl, activeState.user, activeState.opponent);
@@ -205,7 +213,12 @@ function triggerAIMove(
     const fallbackSan = getSmartFallbackMove(aiChess, botLevel);
     if (fallbackSan) {
       try {
-        aiChess.move(fallbackSan);
+        const fbRes = aiChess.move(fallbackSan);
+        if (fbRes) {
+          if (fbRes.captured) playSound('capture');
+          else if (aiChess.inCheck()) playSound('check');
+          else playSound('move');
+        }
         set({ chess: aiChess });
         if (aiChess.isGameOver()) {
           recordLocalGameOver(aiChess, activeState.timeControl, activeState.user, activeState.opponent);
@@ -222,7 +235,14 @@ function triggerAIMove(
     const fallbackSan = getSmartFallbackMove(aiChess, botLevel);
     if (fallbackSan) {
       try {
-        aiChess.move(fallbackSan);
+        const fbRes = aiChess.move(fallbackSan);
+        if (fbRes) {
+          if (aiChess.inCheck()) playSound('check');
+          else if (fbRes.flags?.includes('k') || fbRes.flags?.includes('q')) playSound('castle');
+          else if (fbRes.promotion) playSound('promotion');
+          else if (fbRes.captured) playSound('capture');
+          else playSound('move');
+        }
         set({ chess: aiChess });
         if (aiChess.isGameOver()) {
           recordLocalGameOver(aiChess, activeState.timeControl, activeState.user, activeState.opponent);
@@ -258,18 +278,29 @@ export const useAppStore = create<AppState>((set, get) => ({
   tutorMessage: null,
   hasSavedGame: false,
 
-  pieceStyle: 'classic',
-  boardStyle: 'slate',
-  animatedBoard: false,
-  board3D: false,
+  pieceStyle: localStorage.getItem('chessarena-pieceStyle') || 'classic',
+  boardStyle: localStorage.getItem('chessarena-boardStyle') || 'walnut',
+  animatedBoard: true,
+  board3D: localStorage.getItem('chessarena-board3D') === 'true',
+  cameraPreset3D: (localStorage.getItem('chessarena-cameraPreset3D') as any) || 'classic',
   backgroundTheme: 'default',
-  soundPack: 'standard',
+  soundPack: (localStorage.getItem('chessarena-soundPack') as any) || 'wood',
+  soundMuted: localStorage.getItem('chessarena-soundMuted') === 'true',
   avatarStyle: 'default',
   profileFrame: 'none',
-  nameColor: '#ffffff',
+  nameColor: 'inherit',
   highContrast: false,
   colorblindMode: false,
-  setCustomization: (settings) => set((state) => ({ ...state, ...settings })),
+  setCustomization: (settings) =>
+    set((state) => {
+      if (settings.boardStyle !== undefined) localStorage.setItem('chessarena-boardStyle', settings.boardStyle);
+      if (settings.pieceStyle !== undefined) localStorage.setItem('chessarena-pieceStyle', settings.pieceStyle);
+      if (settings.board3D !== undefined) localStorage.setItem('chessarena-board3D', String(settings.board3D));
+      if (settings.cameraPreset3D !== undefined) localStorage.setItem('chessarena-cameraPreset3D', settings.cameraPreset3D);
+      if (settings.soundPack !== undefined) localStorage.setItem('chessarena-soundPack', settings.soundPack);
+      if (settings.soundMuted !== undefined) localStorage.setItem('chessarena-soundMuted', String(settings.soundMuted));
+      return { ...state, ...settings };
+    }),
 
   
   theme: (localStorage.getItem('chessarena-theme') as any) || 'dark',
@@ -327,6 +358,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : (data.white.username === currentUsername ? 'w' : 'b'));
       const opponentInfo = playerColor === 'w' ? data.black : data.white;
       
+      playSound('game_start');
       set({
         gameId: data.gameId,
         chess: new Chess(data.fen),
@@ -343,8 +375,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
 
     socket.on('move_made', (data) => {
+      const prevChess = get().chess;
+      const newChess = new Chess(data.fen);
+      if (newChess.inCheck()) {
+        playSound('check');
+      } else if (prevChess) {
+        // Detect capture by piece count change
+        const countPieces = (c: Chess) => c.board().flat().filter(Boolean).length;
+        if (countPieces(newChess) < countPieces(prevChess)) playSound('capture');
+        else playSound('move');
+      } else {
+        playSound('move');
+      }
       set({
-        chess: new Chess(data.fen),
+        chess: newChess,
         ...(data.whiteTime !== undefined ? { whiteTime: data.whiteTime, blackTime: data.blackTime } : {})
       });
     });
@@ -360,7 +404,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (data.ratingChanges) {
           ratingChangeData = playerColor === 'w' ? data.ratingChanges.white : data.ratingChanges.black;
         }
-
+        playSound('game_over');
         set({ 
           gameState: 'finished', 
           gameOverReason: data.reason,
@@ -577,7 +621,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       // Local game
       const newChess = new Chess(chess.fen());
       try {
-        newChess.move(move); moveSuccess = true;
+        const moveRes = newChess.move(move); 
+        moveSuccess = true;
+        if (moveRes) {
+          if (newChess.isGameOver()) playSound('game_over');
+          else if (newChess.inCheck()) playSound('check');
+          else if (moveRes.flags?.includes('k') || moveRes.flags?.includes('q')) playSound('castle');
+          else if (moveRes.promotion) playSound('promotion');
+          else if (moveRes.captured) playSound('capture');
+          else playSound('move');
+        }
         set({ chess: newChess });
         
         if (newChess.isGameOver()) {

@@ -4,9 +4,10 @@ import { BanModal } from '@/components/BanModal';
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
 import { Home } from './pages/Home';
 import { Play } from './pages/Play';
+import { Puzzles } from './pages/Puzzles';
 import { Dashboard } from './pages/Dashboard';
 import { AuthPage } from './pages/Auth';
 import { Admin } from './pages/Admin';
@@ -17,125 +18,214 @@ import { ReplayPage } from './pages/Replay';
 import { NotificationManager } from './components/NotificationManager';
 import { useEffect, useState } from 'react';
 import { useAppStore } from './store';
-import { Swords, LogIn, LogOut, ShieldAlert, Palette, Menu, X } from 'lucide-react';
+import { LogIn, LogOut, ShieldAlert, Sun, Moon, Crown, Menu, X } from 'lucide-react';
 import { auth, signOut } from './lib/firebase';
 
-function Navigation() {
-  const { user, setUser, theme, setTheme, avatarStyle, profileFrame, nameColor } = useAppStore();
-  const avatarSrc = avatarStyle === 'pixel' ? `https://api.dicebear.com/7.x/pixel-art/svg?seed=${user?.username}` : avatarStyle === 'funmoji' ? `https://api.dicebear.com/7.x/fun-emoji/svg?seed=${user?.username}` : `https://api.dicebear.com/7.x/avataaars/svg?seed=${user?.username}`;
+const THEME_LABELS: Record<'dark' | 'light' | 'premium', string> = {
+  dark: 'Salon',
+  light: 'Ivory',
+  premium: 'Obsidian',
+};
 
+function Navigation() {
+  const { user, setUser, theme, setTheme } = useAppStore();
+  const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  
+
   const handleLogout = async () => {
     await signOut(auth);
     setUser(null);
   };
-  
+
   const cycleTheme = () => {
     if (theme === 'dark') setTheme('light');
     else if (theme === 'light') setTheme('premium');
     else setTheme('dark');
   };
 
+  const navItems = [
+    { to: '/play', label: 'Play' },
+    { to: '/puzzles', label: 'Puzzles' },
+    { to: '/tournaments', label: 'Tournaments' },
+    { to: '/leaderboard', label: 'Leaderboard' },
+    { to: '/replay', label: 'Replay' },
+    ...(user ? [{ to: '/dashboard', label: 'Dashboard' }] : []),
+  ];
+
+  const isActive = (path: string) =>
+    path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
+
   return (
-    <nav className="border-b bg-card border-border">
+    <nav className="sticky top-0 z-40 border-b border-border bg-card/95 backdrop-blur-sm">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between h-16">
-          <div className="flex">
-            <Link to="/" className="flex items-center gap-2 font-bold text-xl tracking-tight text-foreground">
-              <img src="/logo.png" alt="ChessArena Logo" className="w-10 h-10 object-contain" />
-              <span>Chess<span className="text-primary">Arena</span></span>
-            </Link>
-            <div className="hidden sm:ml-6 sm:flex sm:space-x-8">
-              <Link to="/play" className="inline-flex items-center px-1 pt-1 text-sm font-medium text-primary border-b-2 border-primary pb-5 pt-5">
-                Play
-              </Link>
-              <Link to="/tournaments" className="inline-flex items-center px-1 pt-1 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors py-5">
-                Tournaments
-              </Link>
-              <Link to="/leaderboard" className="inline-flex items-center px-1 pt-1 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors py-5">
-                Leaderboard
-              </Link>
-              <Link to="/replay" className="inline-flex items-center px-1 pt-1 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors py-5">
-                Replay
-              </Link>
-              {user && (
-                <Link to="/dashboard" className="inline-flex items-center px-1 pt-1 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors py-5">
-                  Dashboard
-                </Link>
-              )}
-              {user?.isAdmin && (
-                <Link to="/admin" className="inline-flex items-center gap-1 px-1 pt-1 text-sm font-medium text-destructive hover:text-destructive/80 transition-colors py-5">
-                  <ShieldAlert className="w-4 h-4" />
-                  Admin
-                </Link>
-              )}
+        <div className="flex items-center justify-between h-16 gap-4">
+          {/* Brand */}
+          <Link
+            to="/"
+            className="flex items-center gap-2.5 shrink-0 whitespace-nowrap group"
+          >
+            <div className="w-9 h-9 rounded-lg border border-border bg-background flex items-center justify-center p-1 group-hover:border-primary/50 transition-colors">
+              <img src="/logo.png" alt="ChessArena" className="w-full h-full object-contain" />
             </div>
+            <span className="font-display font-semibold text-xl tracking-tight text-foreground">
+              Chess<span className="text-primary">Arena</span>
+            </span>
+          </Link>
+
+          {/* Primary Navigation */}
+          <div className="hidden lg:flex items-center gap-1 h-16">
+            {navItems.map((item) => {
+              const active = isActive(item.to);
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className={`inline-flex items-center h-full px-3 text-sm font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                    active
+                      ? 'border-primary text-foreground'
+                      : 'border-transparent text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+            {user?.isAdmin && (
+              <Link
+                to="/admin"
+                className={`inline-flex items-center gap-1.5 h-full px-3 text-sm font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                  isActive('/admin')
+                    ? 'border-destructive text-destructive'
+                    : 'border-transparent text-destructive/80 hover:text-destructive'
+                }`}
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                Admin
+              </Link>
+            )}
           </div>
-          <div className="flex items-center gap-4">
-            <button onClick={cycleTheme} className="text-sm text-muted-foreground hover:text-foreground flex items-center gap-1 transition-colors" title={`Current theme: ${theme}`}>
-              <Palette className="w-4 h-4" />
-              <span className="hidden sm:inline capitalize">{theme}</span>
+
+          {/* Right Controls */}
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              onClick={cycleTheme}
+              className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-md border border-border bg-background text-xs font-medium text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors whitespace-nowrap shrink-0"
+              title="Switch Salon theme (Salon / Ivory / Obsidian)"
+            >
+              {theme === 'light' ? (
+                <Sun className="w-3.5 h-3.5 text-primary" />
+              ) : theme === 'premium' ? (
+                <Crown className="w-3.5 h-3.5 text-primary" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-primary" />
+              )}
+              <span className="hidden sm:inline">{THEME_LABELS[theme]}</span>
             </button>
+
             {user ? (
-              <div className="hidden sm:flex items-center gap-4 border-l border-border pl-4">
-                <span className="text-sm font-medium text-foreground">
-                  {user.username} ({user.rating})
-                </span>
-                <button onClick={handleLogout} className="text-sm text-muted-foreground hover:text-foreground flex items-center gap-1 transition-colors">
-                  <LogOut className="w-4 h-4" />
-                  Logout
+              <div className="hidden md:flex items-center gap-3 pl-3 border-l border-border">
+                <Link
+                  to={`/profile/${user.username}`}
+                  className="flex items-center gap-2 text-sm text-foreground hover:text-primary transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span className="font-medium max-w-[120px] truncate">{user.username}</span>
+                  <span className="font-mono tabular-nums text-xs text-muted-foreground">
+                    {user.rating}
+                  </span>
+                </Link>
+                <button
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Sign Out
                 </button>
               </div>
             ) : (
-              <div className="hidden sm:block">
-                <Link to="/login" className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-primary/90 transition-colors">
-                  <LogIn className="w-4 h-4" />
-                  Sign In
-                </Link>
-              </div>
+              <Link
+                to="/login"
+                className="hidden sm:inline-flex items-center gap-1.5 h-9 px-4 text-sm font-semibold text-primary-foreground bg-primary rounded-md hover:bg-primary/90 transition-colors whitespace-nowrap shrink-0"
+              >
+                <LogIn className="w-4 h-4" />
+                Sign In
+              </Link>
             )}
-            <div className="flex items-center sm:hidden">
-              <button onClick={() => setMobileMenuOpen(!mobileMenuOpen)} className="text-muted-foreground hover:text-foreground">
-                {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
-              </button>
-            </div>
+
+            <button
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-md border border-border text-muted-foreground hover:text-foreground"
+              aria-label="Toggle navigation menu"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
           </div>
         </div>
       </div>
-      
+
       {/* Mobile Menu */}
       {mobileMenuOpen && (
-        <div className="sm:hidden border-t border-border bg-card">
-          <div className="pt-2 pb-3 space-y-1">
-            <Link to="/play" onClick={() => setMobileMenuOpen(false)} className="block pl-3 pr-4 py-2 border-l-4 border-primary text-base font-medium text-primary">Play</Link>
-            <Link to="/tournaments" onClick={() => setMobileMenuOpen(false)} className="block pl-3 pr-4 py-2 border-l-4 border-transparent text-base font-medium text-muted-foreground hover:text-foreground hover:border-border">Tournaments</Link>
-            <Link to="/leaderboard" onClick={() => setMobileMenuOpen(false)} className="block pl-3 pr-4 py-2 border-l-4 border-transparent text-base font-medium text-muted-foreground hover:text-foreground hover:border-border">Leaderboard</Link>
-            <Link to="/replay" onClick={() => setMobileMenuOpen(false)} className="block pl-3 pr-4 py-2 border-l-4 border-transparent text-base font-medium text-muted-foreground hover:text-foreground hover:border-border">Replay</Link>
-            {user && (
-              <Link to="/dashboard" onClick={() => setMobileMenuOpen(false)} className="block pl-3 pr-4 py-2 border-l-4 border-transparent text-base font-medium text-muted-foreground hover:text-foreground hover:border-border">Dashboard</Link>
-            )}
+        <div className="lg:hidden border-t border-border bg-card">
+          <div className="px-4 py-3 space-y-1">
+            {navItems.map((item) => {
+              const active = isActive(item.to);
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={`block px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                    active
+                      ? 'bg-primary/12 text-primary'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
             {user?.isAdmin && (
-              <Link to="/admin" onClick={() => setMobileMenuOpen(false)} className="block pl-3 pr-4 py-2 border-l-4 border-transparent text-base font-medium text-destructive hover:text-destructive/80 hover:border-border">Admin</Link>
+              <Link
+                to="/admin"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block px-3 py-2 rounded-md text-sm font-medium text-destructive hover:bg-destructive/10"
+              >
+                Admin
+              </Link>
             )}
           </div>
-          <div className="pt-4 pb-3 border-t border-border">
+          <div className="px-4 py-3 border-t border-border">
             {user ? (
-              <div className="px-4">
-                <div className="text-base font-medium text-foreground">{user.username}</div>
-                <div className="text-sm font-medium text-muted-foreground mb-3">Rating: {user.rating}</div>
-                <button onClick={() => { handleLogout(); setMobileMenuOpen(false); }} className="w-full flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-muted-foreground bg-secondary rounded-md hover:bg-secondary/80 transition-colors">
-                  <LogOut className="w-4 h-4" />
-                  Logout
+              <div className="flex items-center justify-between gap-3">
+                <Link
+                  to={`/profile/${user.username}`}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="min-w-0"
+                >
+                  <div className="text-sm font-semibold text-foreground truncate">{user.username}</div>
+                  <div className="text-xs font-mono tabular-nums text-muted-foreground">
+                    Rating {user.rating}
+                  </div>
+                </Link>
+                <button
+                  onClick={() => {
+                    handleLogout();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-muted-foreground bg-secondary rounded-md hover:text-foreground"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Sign Out
                 </button>
               </div>
             ) : (
-              <div className="px-4">
-                <Link to="/login" onClick={() => setMobileMenuOpen(false)} className="w-full flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-primary/90 transition-colors">
-                  <LogIn className="w-4 h-4" />
-                  Sign In
-                </Link>
-              </div>
+              <Link
+                to="/login"
+                onClick={() => setMobileMenuOpen(false)}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-semibold text-primary-foreground bg-primary rounded-md hover:bg-primary/90"
+              >
+                <LogIn className="w-4 h-4" />
+                Sign In
+              </Link>
             )}
           </div>
         </div>
@@ -151,19 +241,16 @@ export default function App() {
     const root = window.document.documentElement;
     root.classList.remove('light', 'dark', 'premium');
     root.classList.add(theme);
-    
-    // Custom background themes
+
     if (backgroundTheme === 'space') {
-      document.body.style.backgroundImage = 'radial-gradient(circle at center, #1e1b4b 0%, #000000 100%)';
-      document.body.style.color = '#fff';
+      document.body.style.backgroundImage = 'radial-gradient(circle at top, #1f1712 0%, #0b0806 100%)';
     } else if (backgroundTheme === 'abstract') {
-      document.body.style.backgroundImage = 'linear-gradient(45deg, #f3f4f6 25%, transparent 25%, transparent 75%, #f3f4f6 75%, #f3f4f6), linear-gradient(45deg, #f3f4f6 25%, transparent 25%, transparent 75%, #f3f4f6 75%, #f3f4f6)';
-      document.body.style.backgroundSize = '20px 20px';
-      document.body.style.backgroundPosition = '0 0, 10px 10px';
+      document.body.style.backgroundImage = 'radial-gradient(circle at 20% 20%, rgba(201,154,73,0.06) 0%, transparent 50%)';
     } else {
       document.body.style.backgroundImage = 'none';
     }
-  }, [theme]);
+    document.body.style.color = '';
+  }, [theme, backgroundTheme]);
 
   useEffect(() => {
     connect();
@@ -324,6 +411,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/play" element={<Play />} />
+            <Route path="/puzzles" element={<Puzzles />} />
             <Route path="/tournaments" element={<Tournaments />} />
             <Route path="/leaderboard" element={<Leaderboard />} />
             <Route path="/replay" element={<ReplayPage />} />

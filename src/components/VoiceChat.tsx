@@ -1,7 +1,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useAppStore } from '../store';
-import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Mic, MicOff, Volume2, VolumeX, AlertTriangle, Settings, UserX, ShieldAlert, Globe, MessageSquare, Radio, PhoneCall, Captions, Shield, EarOff, PhoneOff } from 'lucide-react';
 import { toast } from 'sonner';

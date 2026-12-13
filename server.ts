@@ -1,6 +1,7 @@
 import { Server } from "socket.io";
 import Filter from "bad-words";
 const filter = new Filter();
+import crypto from "crypto";
 import express from "express";
 import rateLimit from "express-rate-limit";
 import http from "http";
@@ -14,6 +15,7 @@ import cron from "node-cron";
 import admin from "firebase-admin";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import webpush from "web-push";
+import { findBestMoveLocal, normalizeMoveForFen } from "./src/utils/localChessEngine";
 
 // Configure Web Push
 webpush.setVapidDetails(
@@ -56,6 +58,16 @@ const apiLimiter = rateLimit({
   standardHeaders: true,
   validate: { trustProxy: false, xForwardedForHeader: false, default: false },
   legacyHeaders: false,
+  skip: (req) => req.path === '/chess/best-move',
+});
+
+const bestMoveLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 120, // Allow rapid autoplay while preventing abuse
+  message: { error: 'Engine rate limit reached. Please slow down.' },
+  standardHeaders: true,
+  validate: { trustProxy: false, xForwardedForHeader: false, default: false },
+  legacyHeaders: false,
 });
 
 const authLimiter = rateLimit({
@@ -70,6 +82,199 @@ app.use('/api/', apiLimiter);
 
 // Specific stricter rate limiting for auth endpoints (to prevent brute-force and bot attacks)
 app.use('/api/auth/', authLimiter);
+
+// Firebase Auth JWT verification helper for admin-gated endpoints
+const FIREBASE_PROJECT_ID = "elaborate-ocean-brwfn";
+const ADMIN_EMAILS_SET = new Set(["priyanshushaurya0@gmail.com", "jitendramth@gmail.com"]);
+let cachedFirebaseCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+async function getFirebasePublicCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (cachedFirebaseCerts && now < cachedFirebaseCerts.expiresAt) {
+    return cachedFirebaseCerts.certs;
+  }
+  const resp = await fetch(
+    "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com",
+    { signal: AbortSignal.timeout(4000) }
+  );
+  if (!resp.ok) throw new Error(`Failed to fetch Firebase certs (${resp.status})`);
+  const certs = (await resp.json()) as Record<string, string>;
+  const cacheControl = resp.headers.get("cache-control") || "";
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/);
+  const maxAgeMs = maxAgeMatch ? parseInt(maxAgeMatch[1], 10) * 1000 : 3600 * 1000;
+  cachedFirebaseCerts = { certs, expiresAt: now + maxAgeMs };
+  return certs;
+}
+
+async function verifyAdminRequest(authHeader?: string): Promise<{ uid: string; email: string } | null> {
+  if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
+  const token = authHeader.slice(7).trim();
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+
+  try {
+    const header = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+
+    if (header.alg !== "RS256" || typeof header.kid !== "string") return null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (payload.aud !== FIREBASE_PROJECT_ID) return null;
+    if (payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) return null;
+    if (typeof payload.exp !== "number" || payload.exp <= nowSec) return null;
+    if (typeof payload.sub !== "string" || !payload.sub) return null;
+
+    const certs = await getFirebasePublicCerts();
+    const cert = certs[header.kid];
+    if (!cert) return null;
+
+    const verifier = crypto.createVerify("RSA-SHA256");
+    verifier.update(`${parts[0]}.${parts[1]}`);
+    verifier.end();
+    const signatureValid = verifier.verify(cert, Buffer.from(parts[2], "base64url"));
+    if (!signatureValid) return null;
+
+    const email = typeof payload.email === "string" ? payload.email.toLowerCase() : "";
+    if (email && ADMIN_EMAILS_SET.has(email)) {
+      return { uid: payload.sub, email };
+    }
+
+    // Check Firestore user record for dynamically granted isAdmin privileges
+    if (firestoreDb) {
+      try {
+        const userDoc = await firestoreDb.collection("users").doc(payload.sub).get();
+        if (userDoc.exists && userDoc.data()?.isAdmin === true) {
+          return { uid: payload.sub, email };
+        }
+      } catch {
+        // Ignore Firestore lookup failure if Firestore API is disabled
+      }
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// Admin Stockfish Best-Move API (Latest Stockfish cascade + local alpha-beta fallback)
+app.post("/api/chess/best-move", bestMoveLimiter, async (req, res) => {
+  const adminUser = await verifyAdminRequest(req.headers.authorization);
+  if (!adminUser) {
+    return res.status(403).json({ error: "Admin authentication required." });
+  }
+
+  const rawFen = req.body?.fen;
+  if (typeof rawFen !== "string" || rawFen.trim().length < 10 || rawFen.length > 120) {
+    return res.status(400).json({ error: "Invalid FEN string." });
+  }
+  const fen = rawFen.trim();
+
+  let boardCheck: Chess;
+  try {
+    boardCheck = new Chess(fen);
+  } catch {
+    return res.status(400).json({ error: "Malformed FEN position." });
+  }
+
+  if (boardCheck.isGameOver()) {
+    return res.status(400).json({ error: "Game is already over." });
+  }
+
+  const parsedDepth = Number(req.body?.depth);
+  const depth = Number.isFinite(parsedDepth) ? Math.min(18, Math.max(1, Math.round(parsedDepth))) : 12;
+
+  // Tier 1: Primary Stockfish REST API (chess-api.com v1)
+  try {
+    const primaryRes = await fetch("https://chess-api.com/v1", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fen,
+        depth,
+        maxThinkingTime: Math.min(100, Math.max(30, depth * 5)),
+      }),
+      signal: AbortSignal.timeout(4500),
+    });
+
+    if (primaryRes.ok) {
+      const data: any = await primaryRes.json();
+      if (data && data.type !== "error") {
+        const normalized = normalizeMoveForFen(fen, {
+          from: data.from,
+          to: data.to,
+          promotion: data.promotion,
+          move: data.move,
+          lan: data.lan,
+          san: data.san,
+        });
+        if (normalized) {
+          const evalVal = typeof data.eval === "number" ? Number(data.eval.toFixed(2)) : null;
+          const mateVal = typeof data.mate === "number" ? data.mate : null;
+          const continuation = Array.isArray(data.continuationArr)
+            ? data.continuationArr.filter((m: unknown) => typeof m === "string").slice(0, 8)
+            : [normalized.san];
+          return res.json({
+            ...normalized,
+            evalScore: evalVal,
+            mate: mateVal,
+            continuation,
+            depth: typeof data.depth === "number" ? data.depth : depth,
+            engineSource: "Stockfish 19 API",
+            text: typeof data.text === "string" ? data.text : `Best move ${normalized.san}`,
+          });
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("[best-move] Primary Stockfish API failed, trying secondary:", (err as Error)?.message || err);
+  }
+
+  // Tier 2: Secondary Stockfish REST API (stockfish.online API v2)
+  try {
+    const secondaryDepth = Math.min(15, depth);
+    const secondaryUrl = `https://stockfish.online/api/s/v2.php?fen=${encodeURIComponent(fen)}&depth=${secondaryDepth}`;
+    const secondaryRes = await fetch(secondaryUrl, {
+      method: "GET",
+      signal: AbortSignal.timeout(4500),
+    });
+
+    if (secondaryRes.ok) {
+      const data: any = await secondaryRes.json();
+      if (data && data.success !== false && typeof data.bestmove === "string") {
+        const tokens = data.bestmove.trim().split(/\s+/);
+        const uciMove = tokens[0] === "bestmove" ? tokens[1] : tokens[0];
+        const normalized = normalizeMoveForFen(fen, { move: uciMove });
+        if (normalized) {
+          const evalVal = typeof data.evaluation === "number" ? Number(data.evaluation.toFixed(2)) : null;
+          const mateVal = typeof data.mate === "number" ? data.mate : null;
+          const continuation =
+            typeof data.continuation === "string" && data.continuation.trim()
+              ? data.continuation.trim().split(/\s+/).slice(0, 8)
+              : [normalized.san];
+          return res.json({
+            ...normalized,
+            evalScore: evalVal,
+            mate: mateVal,
+            continuation,
+            depth: secondaryDepth,
+            engineSource: "Stockfish Cloud v2",
+            text: `Best move ${normalized.san} (Depth ${secondaryDepth})`,
+          });
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("[best-move] Secondary Stockfish API failed, falling back to local engine:", (err as Error)?.message || err);
+  }
+
+  // Tier 3: Reliable local alpha-beta minimax fallback engine
+  const localMove = findBestMoveLocal(fen, depth, 350);
+  if (localMove) {
+    return res.json(localMove);
+  }
+
+  return res.status(500).json({ error: "Unable to compute a legal move for this position." });
+});
 
 
 // Chess Tutor API
@@ -125,7 +330,6 @@ Respond strictly in valid JSON format:
     }
   } catch (err: any) {
     console.error("Gemini Error:", err);
-    require('fs').writeFileSync('gemini_err.txt', String(err) + "\n" + String(err.stack));
     res.status(500).json({ error: "AI error", details: String(err) });
   }
 });
@@ -312,9 +516,9 @@ async function scanAndSendWelcomeEmails() {
       }
     }
   } catch (err: any) {
-    if (err.code === 7 || err.message?.includes('PERMISSION_DENIED')) {
-      console.log("[Startup Check] Skipping welcome email scan due to missing FIREBASE_SERVICE_ACCOUNT.");
-      // console.error('Firestore operation failed, but keeping connection alive.');
+    if (err.code === 7 || err.message?.includes('PERMISSION_DENIED') || err.message?.includes('Cloud Firestore API')) {
+      console.warn("Firestore API disabled or permission denied. Disabling Firestore integration and falling back to in-memory mode.");
+      firestoreDb = null;
     } else {
       if(err.code === 7 || err.message?.includes('PERMISSION_DENIED')) console.error('Firestore operation failed, but keeping connection alive.'); else console.error("[Startup Check] Error in welcome email scan:", err);
     }
@@ -544,8 +748,9 @@ async function runTournamentAlerts() {
       stack: err.stack
     });
     
-    if (err.code === 7 || err.message?.includes('PERMISSION_DENIED')) {
-      console.warn("CRITICAL: Tournament alerts cron hit permission error. This usually indicates the service account lacks access to the specific Firestore database or a required index is missing.");
+    if (err.code === 7 || err.message?.includes('PERMISSION_DENIED') || err.message?.includes('Cloud Firestore API')) {
+      console.warn("Firestore API disabled or permission denied in tournament alerts cron. Disabling Firestore integration and falling back to in-memory mode.");
+      firestoreDb = null;
     }
   }
 }

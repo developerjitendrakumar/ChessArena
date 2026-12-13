@@ -144,19 +144,20 @@ export function ReplayPage() {
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-16">
       {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <Link to="/play" className="text-muted-foreground hover:text-foreground text-xs flex items-center gap-1 transition-colors">
-              <ArrowLeft className="w-3.5 h-3.5" /> Back to Play
-            </Link>
-          </div>
-          <h1 className="text-3xl font-black tracking-tight text-foreground flex items-center gap-3">
-            <PlayCircle className="w-8 h-8 text-primary" />
+      <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between gap-4 border-b border-border pb-5">
+        <div className="space-y-1.5">
+          <Link to="/play" className="text-muted-foreground hover:text-primary text-xs inline-flex items-center gap-1 transition-colors">
+            <ArrowLeft className="w-3.5 h-3.5" /> Back to Play
+          </Link>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">
+            Match Archives &amp; Evaluation
+          </p>
+          <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-foreground flex items-center gap-3">
+            <PlayCircle className="w-7 h-7 text-primary" />
             Game Replay Studio
           </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Step forward and backward move-by-move through completed matches, review tactical sequences, and inspect positions.
+          <p className="text-sm text-muted-foreground">
+            Step through completed matches with live evaluation, opening recognition, and PGN import.
           </p>
         </div>
 

@@ -4,19 +4,20 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Trophy, History, UserPlus, Swords, Activity, UserCheck, AlertOctagon, Shield, Smartphone, Download, Trash2, Key, Sparkles } from 'lucide-react';
+import { Trophy, History, UserPlus, Swords, Activity, UserCheck, Shield, Smartphone, Download, Trash2, Key, Volume2 } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Palette, Layers, MonitorPlay } from 'lucide-react';
-import { motion } from 'motion/react';
 import { toast } from 'sonner';
 import { doc, setDoc } from 'firebase/firestore';
 import { db, collection, query, where, getDocs } from '@/lib/firebase';
 import { useAppStore } from '@/store';
 import { GameHistory } from '@/components/GameHistory';
 import { AchievementBadge } from '@/components/AchievementBadge';
+import { BOARD_THEMES, resolveBoardTheme } from '@/utils/boardThemes';
+import { playSound, SOUND_PACK_META, type SoundPack } from '@/utils/audio';
 
 export function Profile() {
   const { username } = useParams<{ username: string }>();
@@ -126,29 +127,32 @@ export function Profile() {
   const displayData = isSelf ? { ...profileData, ...currentUser } : profileData;
   const winRate = displayData.gamesPlayed ? Math.round((displayData.wins / displayData.gamesPlayed) * 100) : 0;
 
+  const activeTheme = resolveBoardTheme(boardStyle);
+
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      <div className="flex flex-col md:flex-row items-center md:items-start gap-6 p-6 bg-card rounded-xl border border-border shadow-sm">
-        <Avatar className={`w-32 h-32 border-4 ${profileFrame === 'gold' ? 'border-yellow-500 shadow-[0_0_15px_rgba(234,179,8,0.5)]' : profileFrame === 'neon' ? 'border-cyan-400 shadow-[0_0_20px_rgba(34,211,238,0.8)] animate-pulse' : 'border-primary/20'}`}>
+    <div className="max-w-4xl mx-auto space-y-6 pb-12">
+      <div className="flex flex-col md:flex-row items-center md:items-start gap-6 p-6 bg-card rounded-xl border border-border">
+        <Avatar className={`w-28 h-28 border-2 ${profileFrame === 'gold' ? 'border-amber-500' : profileFrame === 'neon' ? 'border-primary' : 'border-border'}`}>
           <AvatarImage src={avatarStyle === 'pixel' ? `https://api.dicebear.com/7.x/pixel-art/svg?seed=${displayData.username}` : avatarStyle === 'funmoji' ? `https://api.dicebear.com/7.x/fun-emoji/svg?seed=${displayData.username}` : `https://api.dicebear.com/7.x/avataaars/svg?seed=${displayData.username}`} />
           <AvatarFallback>{displayData.username.substring(0, 2).toUpperCase()}</AvatarFallback>
         </Avatar>
-        <div className="flex-1 text-center md:text-left space-y-2">
-          <div className="flex items-center justify-center md:justify-start gap-2">
-            <h1 className="text-3xl font-bold" style={{ color: isSelf ? nameColor : 'inherit' }}>{displayData.username}</h1>
+        <div className="flex-1 text-center md:text-left space-y-2.5">
+          <div className="flex items-center justify-center md:justify-start gap-2.5">
+            <h1 className="font-display text-3xl font-semibold" style={{ color: isSelf ? nameColor : 'inherit' }}>{displayData.username}</h1>
             {displayData.title && (
-              <Badge variant="default" className="bg-yellow-500 text-black font-black px-2 py-0.5 rounded text-[10px] uppercase tracking-tighter">
+              <span className="font-mono text-xs font-bold uppercase tracking-wider text-primary">
                 {displayData.title}
-              </Badge>
+              </span>
             )}
           </div>
-          <div className="flex flex-wrap items-center justify-center md:justify-start gap-3">
-            <Badge variant="secondary" className="text-primary bg-primary/10 text-sm py-1 px-3">
-              <Trophy className="w-4 h-4 mr-1" /> {displayData.rating} ELO
-            </Badge>
-            <Badge variant="outline" className="text-sm py-1 px-3">
-              <Activity className="w-4 h-4 mr-1 text-muted-foreground" /> {displayData.fairPlayScore || 100}% Fair Play
-            </Badge>
+          <div className="flex flex-wrap items-center justify-center md:justify-start gap-3 text-sm text-muted-foreground font-mono tabular-nums">
+            <span className="inline-flex items-center gap-1.5 text-foreground font-semibold">
+              <Trophy className="w-4 h-4 text-primary" /> {displayData.rating} ELO
+            </span>
+            <span>·</span>
+            <span className="inline-flex items-center gap-1.5">
+              <Activity className="w-4 h-4 text-primary" /> {displayData.fairPlayScore || 100}% Fair Play
+            </span>
           </div>
           <div className="pt-2 flex flex-wrap justify-center md:justify-start gap-2">
             {!isSelf && currentUser && (
@@ -181,158 +185,18 @@ export function Profile() {
                     }
                   }} 
                   variant={isFriend ? 'outline' : 'default'} 
-                  className="gap-2 font-bold"
+                  className="gap-2 font-semibold"
                 >
                   {isFriend ? <UserCheck className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
                   {isFriend ? 'Friends' : 'Add Friend'}
                 </Button>
                 <Link to="/play">
-                  <Button variant="secondary" className="gap-2 font-bold">
+                  <Button variant="secondary" className="gap-2 font-semibold">
                     <Swords className="w-4 h-4" /> Challenge
                   </Button>
                 </Link>
               </>
             )}
-
-        {isSelf && (
-          <TabsContent value="customization" className="space-y-6">
-            <Card className="border-border bg-card">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2"><Palette className="w-5 h-5 text-primary" /> Visual Themes</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                <div className="grid md:grid-cols-2 gap-6">
-                  <div className="space-y-2">
-                    <Label>Board Style</Label>
-                    <Select value={boardStyle} onValueChange={(v) => setCustomization({ boardStyle: v })}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="wood">Classic Wood</SelectItem>
-                        <SelectItem value="slate">Modern Slate</SelectItem>
-                        <SelectItem value="neon">Cyber Neon</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Piece Style</Label>
-                    <Select value={pieceStyle} onValueChange={(v) => setCustomization({ pieceStyle: v })}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="classic">Classic</SelectItem>
-                        <SelectItem value="retro">Retro Sepia</SelectItem>
-                        <SelectItem value="neon">Neon Glow</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Background Theme</Label>
-                    <Select value={backgroundTheme} onValueChange={(v) => { setCustomization({ backgroundTheme: v }); toast.success('Theme applied'); }}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="default">Default</SelectItem>
-                        <SelectItem value="space">Deep Space</SelectItem>
-                        <SelectItem value="abstract">Abstract Minimal</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Name Color (Premium)</Label>
-                    <div className="flex gap-2">
-                      {['#ffffff', '#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6'].map(color => (
-                        <div 
-                          key={color} 
-                          className={`w-8 h-8 rounded-full cursor-pointer border-2 ${nameColor === color ? 'border-primary' : 'border-transparent'}`}
-                          style={{ backgroundColor: color }}
-                          onClick={() => setCustomization({ nameColor: color })}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border-border bg-card">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2"><Layers className="w-5 h-5 text-primary" /> Profile & Identity</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                <div className="grid md:grid-cols-2 gap-6">
-                  <div className="space-y-2">
-                    <Label>Avatar Style</Label>
-                    <Select value={avatarStyle} onValueChange={(v) => setCustomization({ avatarStyle: v })}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="default">Default Bots</SelectItem>
-                        <SelectItem value="pixel">Pixel Art</SelectItem>
-                        <SelectItem value="funmoji">Funmoji</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Animated Profile Frame</Label>
-                    <Select value={profileFrame} onValueChange={(v) => setCustomization({ profileFrame: v })}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="none">None</SelectItem>
-                        <SelectItem value="gold">Gold Shimmer</SelectItem>
-                        <SelectItem value="neon">Neon Pulse</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Sound Pack</Label>
-                    <Select value={soundPack} onValueChange={(v) => { setCustomization({ soundPack: v }); toast.success('Sound pack selected'); }}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="standard">Standard Chess</SelectItem>
-                        <SelectItem value="arcade">Arcade Blips</SelectItem>
-                        <SelectItem value="soft">Soft ASMR</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-            
-            <Card className="border-border bg-card">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2"><MonitorPlay className="w-5 h-5 text-primary" /> Accessibility & Gameplay</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                <div className="flex items-center justify-between">
-                  <div className="space-y-0.5">
-                    <Label className="text-base font-semibold">Animated Board</Label>
-                    <p className="text-sm text-muted-foreground">Smooth piece sliding animations.</p>
-                  </div>
-                  <Switch checked={animatedBoard} onCheckedChange={(v) => setCustomization({ animatedBoard: v })} />
-                </div>
-                <div className="flex items-center justify-between">
-                  <div className="space-y-0.5">
-                    <Label className="text-base font-semibold">3D Board View</Label>
-                    <p className="text-sm text-muted-foreground">Tilt the board to a 3D perspective.</p>
-                  </div>
-                  <Switch checked={board3D} onCheckedChange={(v) => setCustomization({ board3D: v })} />
-                </div>
-                <div className="flex items-center justify-between">
-                  <div className="space-y-0.5">
-                    <Label className="text-base font-semibold">High Contrast Mode</Label>
-                    <p className="text-sm text-muted-foreground">Maximum contrast for board visibility.</p>
-                  </div>
-                  <Switch checked={highContrast} onCheckedChange={(v) => setCustomization({ highContrast: v })} />
-                </div>
-                <div className="flex items-center justify-between">
-                  <div className="space-y-0.5">
-                    <Label className="text-base font-semibold">Colorblind Mode</Label>
-                    <p className="text-sm text-muted-foreground">Applies an IBM-compliant color scheme.</p>
-                  </div>
-                  <Switch checked={colorblindMode} onCheckedChange={(v) => setCustomization({ colorblindMode: v })} />
-                </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
-        )}
-
           </div>
         </div>
       </div>
@@ -340,8 +204,8 @@ export function Profile() {
       <Tabs defaultValue="overview" className="w-full space-y-6">
         <TabsList className="bg-card border border-border">
           <TabsTrigger value="overview">Overview</TabsTrigger>
-          {isSelf && <TabsTrigger value="security">Security & Privacy</TabsTrigger>}
-          {isSelf && <TabsTrigger value="customization">Customization</TabsTrigger>}
+          {isSelf && <TabsTrigger value="customization">Board &amp; Audio</TabsTrigger>}
+          {isSelf && <TabsTrigger value="security">Security &amp; Privacy</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="overview">
@@ -395,54 +259,36 @@ export function Profile() {
         </Card>
 
         <div className="md:col-span-2 space-y-6">
-          <Card className="border-border bg-slate-900/50 relative overflow-hidden">
-            {/* Background Decorative Element */}
-            <div className="absolute -top-24 -right-24 w-64 h-64 bg-primary/5 rounded-full blur-3xl pointer-events-none" />
-            <div className="absolute -bottom-24 -left-24 w-64 h-64 bg-amber-500/5 rounded-full blur-3xl pointer-events-none" />
-
-            <CardHeader className="relative z-10">
-              <CardTitle className="text-2xl flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="p-2 bg-primary/10 rounded-lg">
-                    <Trophy className="w-6 h-6 text-primary" />
-                  </div>
-                  <span className="font-black italic tracking-tighter uppercase">Achievement Chamber</span>
+          <Card className="border-border bg-card overflow-hidden">
+            <CardHeader className="border-b border-border pb-4">
+              <CardTitle className="font-display text-xl flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <Trophy className="w-5 h-5 text-primary" />
+                  <span>Achievement Chamber</span>
                 </div>
-                <div className="flex gap-2">
-                  {displayData.title && (
-                    <motion.div
-                      animate={{ scale: [1, 1.05, 1] }}
-                      transition={{ duration: 2, repeat: Infinity }}
-                    >
-                      <Badge variant="default" className="bg-gradient-to-r from-amber-400 to-yellow-600 text-black font-black px-3 py-1 rounded-full text-[10px] uppercase tracking-tighter shadow-[0_0_15px_rgba(234,179,8,0.3)]">
-                        Ranked: {displayData.title}
-                      </Badge>
-                    </motion.div>
-                  )}
-                  <Badge variant="secondary" className="text-[10px] font-bold bg-white/5 border-white/10 px-3 py-1">
-                    {(displayData.achievements?.length || 0) + (displayData.badges?.length || 0)} Collectibles
-                  </Badge>
-                </div>
+                <span className="font-mono tabular-nums text-xs font-medium text-muted-foreground">
+                  {(displayData.achievements?.length || 0) + (displayData.badges?.length || 0)} Honors
+                </span>
               </CardTitle>
             </CardHeader>
-            <CardContent className="relative z-10">
-              {/* Highlighted Title Section */}
+            <CardContent className="pt-6">
               {displayData.titles && displayData.titles.length > 0 && (
-                <div className="mb-8 p-4 bg-white/5 rounded-2xl border border-white/5">
-                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-white/40 mb-3 ml-1">Title Showroom</p>
-                  <div className="flex flex-wrap gap-3">
+                <div className="mb-6 pb-5 border-b border-border">
+                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground mb-3">
+                    Earned Titles
+                  </p>
+                  <div className="flex flex-wrap gap-2">
                     {displayData.titles.map((t: string, i: number) => (
-                      <Badge 
-                        key={i} 
-                        className={`px-4 py-1.5 rounded-xl font-black text-xs tracking-tighter border shadow-sm ${
-                          displayData.title === t 
-                            ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-amber-500/20' 
-                            : 'bg-white/5 text-white/60 border-white/10'
+                      <span
+                        key={i}
+                        className={`px-3 py-1 rounded-md font-mono text-xs font-semibold border ${
+                          displayData.title === t
+                            ? 'bg-primary text-primary-foreground border-primary'
+                            : 'bg-background text-muted-foreground border-border'
                         }`}
                       >
-                        {t === displayData.title && <Sparkles className="w-3 h-3 mr-1.5 inline" />}
                         {t}
-                      </Badge>
+                      </span>
                     ))}
                   </div>
                 </div>
@@ -506,6 +352,170 @@ export function Profile() {
         </div>
       </div>
         </TabsContent>
+
+        {isSelf && (
+          <TabsContent value="customization" className="space-y-6">
+            <Card className="border-border bg-card">
+              <CardHeader>
+                <CardTitle className="font-display text-lg flex items-center gap-2">
+                  <Palette className="w-5 h-5 text-primary" /> Board &amp; Audio Packs
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                <div className="space-y-2">
+                  <Label>Salon Board Theme (Applies to 2D &amp; 3D)</Label>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                    {Object.values(BOARD_THEMES).map((themeItem) => {
+                      const active = activeTheme.id === themeItem.id;
+                      return (
+                        <button
+                          key={themeItem.id}
+                          type="button"
+                          onClick={() => {
+                            setCustomization({ boardStyle: themeItem.id });
+                            toast.success(`Board theme: ${themeItem.name}`);
+                          }}
+                          className={`flex flex-col items-start gap-2 p-3 rounded-lg border text-left transition-colors ${
+                            active ? 'border-primary bg-primary/10' : 'border-border bg-background hover:border-primary/40'
+                          }`}
+                        >
+                          <div className="flex w-full h-5 rounded overflow-hidden border border-border">
+                            <span className="flex-1" style={{ backgroundColor: themeItem.lightSquare }} />
+                            <span className="flex-1" style={{ backgroundColor: themeItem.darkSquare }} />
+                          </div>
+                          <span className="text-xs font-semibold text-foreground">{themeItem.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-6">
+                  <div className="space-y-2">
+                    <Label>Sound Pack</Label>
+                    <div className="flex gap-2">
+                      <Select
+                        value={soundPack}
+                        onValueChange={(v) => {
+                          const pack = v as SoundPack;
+                          const meta = SOUND_PACK_META.find((p) => p.id === pack);
+                          setCustomization({ soundPack: pack, soundMuted: false });
+                          setTimeout(() => playSound('move', pack), 20);
+                          toast.success(`Sound pack: ${meta?.label || pack}`);
+                        }}
+                      >
+                        <SelectTrigger className="flex-1"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {SOUND_PACK_META.map((packItem) => (
+                            <SelectItem key={packItem.id} value={packItem.id}>
+                              {packItem.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        title="Preview capture & move sound"
+                        onClick={() => playSound('capture', soundPack)}
+                      >
+                        <Volume2 className="w-4 h-4 text-primary" />
+                      </Button>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {SOUND_PACK_META.find((p) => p.id === soundPack)?.description}
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>Background Finish</Label>
+                    <Select value={backgroundTheme} onValueChange={(v) => { setCustomization({ backgroundTheme: v }); toast.success('Background updated'); }}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="default">Grandmaster Salon</SelectItem>
+                        <SelectItem value="space">Midnight Walnut</SelectItem>
+                        <SelectItem value="abstract">Subtle Brass Glow</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border-border bg-card">
+              <CardHeader>
+                <CardTitle className="font-display text-lg flex items-center gap-2">
+                  <Layers className="w-5 h-5 text-primary" /> Profile &amp; Identity
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                <div className="grid md:grid-cols-2 gap-6">
+                  <div className="space-y-2">
+                    <Label>Avatar Style</Label>
+                    <Select value={avatarStyle} onValueChange={(v) => setCustomization({ avatarStyle: v })}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="default">Illustrated Portrait</SelectItem>
+                        <SelectItem value="pixel">Pixel Art</SelectItem>
+                        <SelectItem value="funmoji">Funmoji</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Profile Frame</Label>
+                    <Select value={profileFrame} onValueChange={(v) => setCustomization({ profileFrame: v })}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">Minimal Hairline</SelectItem>
+                        <SelectItem value="gold">Brass Gold</SelectItem>
+                        <SelectItem value="neon">Salon Accent</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border-border bg-card">
+              <CardHeader>
+                <CardTitle className="font-display text-lg flex items-center gap-2">
+                  <MonitorPlay className="w-5 h-5 text-primary" /> Gameplay &amp; Accessibility
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-5">
+                <div className="flex items-center justify-between">
+                  <div className="space-y-0.5">
+                    <Label className="text-sm font-semibold">Sculpted 3D Board View</Label>
+                    <p className="text-xs text-muted-foreground">Use the 3D Staunton board with camera presets by default.</p>
+                  </div>
+                  <Switch checked={board3D} onCheckedChange={(v) => setCustomization({ board3D: v })} />
+                </div>
+                <div className="flex items-center justify-between">
+                  <div className="space-y-0.5">
+                    <Label className="text-sm font-semibold">Animated Piece Movement</Label>
+                    <p className="text-xs text-muted-foreground">Smooth move transitions on 2D and 3D boards.</p>
+                  </div>
+                  <Switch checked={animatedBoard} onCheckedChange={(v) => setCustomization({ animatedBoard: v })} />
+                </div>
+                <div className="flex items-center justify-between">
+                  <div className="space-y-0.5">
+                    <Label className="text-sm font-semibold">High Contrast Mode</Label>
+                    <p className="text-xs text-muted-foreground">Maximum square contrast for board visibility.</p>
+                  </div>
+                  <Switch checked={highContrast} onCheckedChange={(v) => setCustomization({ highContrast: v })} />
+                </div>
+                <div className="flex items-center justify-between">
+                  <div className="space-y-0.5">
+                    <Label className="text-sm font-semibold">Colorblind Mode</Label>
+                    <p className="text-xs text-muted-foreground">Applies an accessible high-distinction square palette.</p>
+                  </div>
+                  <Switch checked={colorblindMode} onCheckedChange={(v) => setCustomization({ colorblindMode: v })} />
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
 
         {isSelf && (
           <TabsContent value="security" className="space-y-6">

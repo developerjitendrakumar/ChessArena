@@ -19,12 +19,16 @@ import {
   Share2, 
   Maximize2,
   Clock,
-  Sparkles
+  Sparkles,
+  BookOpen
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { toast } from 'sonner';
+import { EvalBar } from '@/components/EvalBar';
+import { resolveBoardTheme } from '@/utils/boardThemes';
+import { detectOpening } from '@/utils/openings';
 
 export interface GameReplayData {
   id: string;
@@ -247,21 +251,18 @@ export function GameReplayViewer({
     }
   }, [currentStep]);
 
-  // Current FEN and active move
+  // Current FEN, opening info, and active move
   const currentFen = currentStep === 0 ? initialFen : steps[currentStep - 1]?.fen || initialFen;
   const currentMove = currentStep > 0 ? steps[currentStep - 1] : null;
+  const currentOpening = useMemo(() => {
+    const sanUpToStep = steps.slice(0, currentStep).map((s) => s.san);
+    return detectOpening(sanUpToStep);
+  }, [steps, currentStep]);
 
-  // Board colors based on user settings
-  const getBoardStyles = () => {
-    if (highContrast) return { dark: '#000000', light: '#ffffff' };
-    if (colorblindMode) return { dark: '#005ab5', light: '#dc3220' };
-    switch (boardStyle) {
-      case 'wood': return { dark: '#b58863', light: '#f0d9b5' };
-      case 'neon': return { dark: '#0f172a', light: '#38bdf8' };
-      case 'slate': default: return { dark: '#475569', light: '#cbd5e1' };
-    }
-  };
-  const { dark: darkSquare, light: lightSquare } = getBoardStyles();
+  // Board colors matched to Grandmaster Salon theme
+  const activeBoardTheme = resolveBoardTheme(boardStyle);
+  const darkSquare = highContrast ? '#111111' : colorblindMode ? '#005ab5' : activeBoardTheme.darkSquare;
+  const lightSquare = highContrast ? '#ffffff' : colorblindMode ? '#e6c9a8' : activeBoardTheme.lightSquare;
 
   // Highlight squares for current move
   const customSquareStyles = useMemo(() => {
@@ -478,13 +479,23 @@ export function GameReplayViewer({
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-2">
             <Swords className="w-5 h-5 text-primary" />
-            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-              Match Replay & Analysis
+            <h2 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
+              Match Replay &amp; Analysis
             </h2>
           </div>
           <p className="text-xs sm:text-sm text-muted-foreground">
-            Step through moves, review tactical transitions, and examine positions at any point in the match.
+            Step through moves, track live evaluation, and examine opening theory at any turn.
           </p>
+          {currentOpening && (
+            <div className="inline-flex items-center gap-1.5 text-xs text-muted-foreground pt-1">
+              <BookOpen className="w-3.5 h-3.5 text-primary shrink-0" />
+              <span className="font-mono font-semibold text-foreground">{currentOpening.eco}</span>
+              <span className="text-foreground/90 font-medium">
+                {currentOpening.name}
+                {currentOpening.variation ? ` — ${currentOpening.variation}` : ''}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -573,17 +584,20 @@ export function GameReplayViewer({
             </Badge>
           </div>
 
-          {/* Chessboard */}
-          <div className="w-full max-w-[500px] aspect-square border-4 border-border rounded-lg overflow-hidden shadow-lg bg-card">
-            <Chessboard
-              position={currentFen}
-              boardOrientation={orientation}
-              customSquareStyles={customSquareStyles}
-              customDarkSquareStyle={{ backgroundColor: darkSquare }}
-              customLightSquareStyle={{ backgroundColor: lightSquare }}
-              animationDuration={animatedBoard ? 250 : 0}
-              arePiecesDraggable={false}
-            />
+          {/* Chessboard + Live Eval Bar */}
+          <div className="w-full max-w-[536px] flex items-stretch gap-2.5">
+            <EvalBar fen={currentFen} orientation={orientation} />
+            <div className="flex-1 aspect-square border border-border rounded-lg overflow-hidden shadow-md bg-card">
+              <Chessboard
+                position={currentFen}
+                boardOrientation={orientation}
+                customSquareStyles={customSquareStyles}
+                customDarkSquareStyle={{ backgroundColor: darkSquare }}
+                customLightSquareStyle={{ backgroundColor: lightSquare }}
+                animationDuration={animatedBoard ? 250 : 0}
+                arePiecesDraggable={false}
+              />
+            </div>
           </div>
 
           {/* Bottom Player (White by default, or Black if flipped) */}

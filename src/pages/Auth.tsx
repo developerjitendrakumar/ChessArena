@@ -128,19 +128,24 @@ export function AuthPage() {
   };
 
   return (
-    <div className="flex items-center justify-center min-h-[80vh]">
-      <Card className="w-full max-w-md overflow-hidden">
+    <div className="flex items-center justify-center min-h-[75vh]">
+      <Card className="w-full max-w-md overflow-hidden border-border bg-card">
         <div className="flex justify-center pt-8">
-          <img src="/logo.png" alt="ChessArena Logo" className="w-20 h-20 object-contain" />
+          <div className="w-16 h-16 rounded-xl border border-border bg-background flex items-center justify-center p-2">
+            <img src="/logo.png" alt="ChessArena" className="w-full h-full object-contain" />
+          </div>
         </div>
-        <CardHeader className="text-center pt-4">
-          <CardTitle className="text-2xl font-bold">Welcome to ChessArena</CardTitle>
-          <CardDescription>Sign in to play ranked matches</CardDescription>
+        <CardHeader className="text-center pt-5 space-y-1.5">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">
+            Grandmaster Salon
+          </p>
+          <CardTitle className="font-display text-2xl font-semibold">Welcome to ChessArena</CardTitle>
+          <CardDescription>Sign in to play rated matches, join tournaments, and track your progress.</CardDescription>
         </CardHeader>
-        <CardContent>
-          {error && <div className="text-red-500 text-sm mb-4 text-center">{error}</div>}
+        <CardContent className="pt-2">
+          {error && <div className="text-destructive text-sm mb-4 text-center">{error}</div>}
           
-          <Button type="button" variant="outline" className="w-full" onClick={handleGoogleSignIn} disabled={loading}>
+          <Button type="button" variant="outline" className="w-full h-11 font-medium" onClick={handleGoogleSignIn} disabled={loading}>
             <svg className="mr-2 h-4 w-4" viewBox="0 0 24 24">
               <path
                 d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
@@ -160,15 +165,13 @@ export function AuthPage() {
               />
               <path d="M1 1h22v22H1z" fill="none" />
             </svg>
-            {loading ? 'Signing in...' : 'Sign in with Google'}
+            {loading ? 'Signing in...' : 'Continue with Google'}
           </Button>
         </CardContent>
-        <CardFooter className="flex flex-col items-center justify-center space-y-2 text-xs text-muted-foreground pt-4 border-t border-border/50 bg-muted/20">
-          <div className="flex items-center gap-1">
-            <ShieldCheck className="w-3 h-3 text-green-500" /> Protected by Enterprise Anti-DDoS
-          </div>
-          <div className="flex items-center gap-1">
-            <span>reCAPTCHA Bot Protection Enabled</span>
+        <CardFooter className="flex flex-col items-center justify-center gap-1 text-xs text-muted-foreground py-4 border-t border-border bg-background/40">
+          <div className="flex items-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-primary" />
+            <span>Protected by Fair Play &amp; Account Security</span>
           </div>
         </CardFooter>
       </Card>
